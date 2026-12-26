@@ -3,6 +3,7 @@ const express = require("express");
 const http = require("http");
 const WebSocket = require("ws");
 const crypto = require("crypto");
+const path = require("path");
 
 const app = express();
 const server = http.createServer(app);
@@ -10,14 +11,16 @@ const wss = new WebSocket.Server({ noServer: true });
 
 const rooms = new Map();
 
-function makeCode() {
-    return crypto.randomBytes(3).toString("hex").toUpperCase();
-}
+app.use(express.json());
 
-app.get("/", (req, res) => {
+// Ana sayfa: Oyunu yayınla
+app.use(express.static(__dirname));
+
+app.get("/health", (req, res) => {
     res.send("SantiyeOnline sunucusu çalışıyor!");
 });
 
+// Oda listesini getir
 app.get("/api/rooms", (req, res) => {
     const list = [];
 
@@ -30,11 +33,12 @@ app.get("/api/rooms", (req, res) => {
     res.json({ rooms: list });
 });
 
+// Yeni oda oluştur
 app.post("/api/rooms", (req, res) => {
     let code;
 
     do {
-        code = makeCode();
+        code = crypto.randomBytes(3).toString("hex").toUpperCase();
     } while (rooms.has(code));
 
     const room = {
@@ -42,7 +46,8 @@ app.post("/api/rooms", (req, res) => {
         key: crypto.randomBytes(20).toString("hex"),
         clients: new Map(),
         nextId: 1,
-        info: null
+        info: null,
+        host: null
     };
 
     rooms.set(code, room);
@@ -53,6 +58,7 @@ app.post("/api/rooms", (req, res) => {
     });
 });
 
+// WebSocket bağlantıları
 server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url, "http://localhost");
     const match = url.pathname.match(/^\/api\/room\/([A-Z0-9]+)$/);
@@ -85,11 +91,16 @@ server.on("upgrade", (req, socket, head) => {
     wss.handleUpgrade(req, socket, head, ws => {
         const id = host ? 0 : room.nextId++;
 
-        if (host) room.host = ws;
+        if (host) {
+            room.host = ws;
+        }
 
         room.clients.set(id, ws);
 
-        ws.send(JSON.stringify({ t: "hi", id }));
+        ws.send(JSON.stringify({
+            t: "hi",
+            id
+        }));
 
         if (!host && room.host) {
             room.host.send(JSON.stringify({
@@ -148,7 +159,10 @@ server.on("upgrade", (req, socket, head) => {
                 }
 
                 rooms.delete(room.code);
-            } else if (room.host && room.host.readyState === WebSocket.OPEN) {
+            } else if (
+                room.host &&
+                room.host.readyState === WebSocket.OPEN
+            ) {
                 room.host.send(JSON.stringify({
                     t: "left",
                     id
